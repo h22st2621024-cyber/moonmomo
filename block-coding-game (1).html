@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>블록 코딩 게임</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: 'Segoe UI', sans-serif;
+  background: #1a1a2e; color: #eee;
+  height: 100vh; overflow: hidden;
+  display: flex; flex-direction: column;
+}
+#header {
+  background: #16213e; padding: 10px 20px;
+  display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 2px solid #0f3460; flex-shrink: 0;
+}
+#header h1 { font-size: 1.1rem; color: #e94560; letter-spacing: 0.1em; }
+#stage-nav { display: flex; gap: 6px; }
+.stage-btn {
+  padding: 4px 10px; border-radius: 12px; font-size: .75rem; font-weight: 700;
+  border: none; cursor: pointer; background: #0f3460; color: #a0c4ff; transition: background .2s;
+}
+.stage-btn.active { background: #e94560; color: #fff; }
+.stage-btn:hover:not(.active) { background: #1a4a8a; }
+
+/* ── Main area ── */
+#main { display: flex; flex: 1; overflow: hidden; position: relative; }
+
+/* Stage 1-3: top map + bottom code (classic layout) */
+#layout-classic {
+  display: flex; flex-direction: column;
+  flex: 1; overflow: hidden; padding: 14px; gap: 10px;
+}
+/* Stage 4: left code + right map */
+#layout-vertical {
+  display: flex; flex-direction: row;
+  flex: 1; overflow: hidden; gap: 0;
+}
+.hidden { display: none !important; }
+
+/* ── Classic layout internals ── */
+#hint-bar-c {
+  background: #0f2040; border-radius: 6px; padding: 6px 12px;
+  font-size: .75rem; color: #7ab3ff; border: 1px solid #1a3a6a; flex-shrink: 0;
+}
+#map-area-c { display: flex; justify-content: center; align-items: center; flex-shrink: 0; }
+
+/* ── Vertical layout internals ── */
+#code-col {
+  display: flex; flex-direction: column;
+  width: 280px; flex-shrink: 0;
+  border-right: 2px solid #0f3460;
+  background: #16213e;
+}
+#hint-bar-v {
+  background: #0a1628; padding: 8px 14px;
+  font-size: .72rem; color: #7ab3ff;
+  border-bottom: 1px solid #0f3460; flex-shrink: 0;
+  line-height: 1.4;
+}
+#map-col {
+  flex: 1; display: flex; align-items: center; justify-content: center;
+  overflow: auto; padding: 16px;
+  background: #1a1a2e;
+}
+
+/* ── Shared grid-wrap ── */
+#grid-wrap { position: relative; display: inline-block; }
+#grid { display: grid; border: 2px solid #0f3460; border-radius: 4px; overflow: hidden; }
+
+/* Cells */
+.cell { display: flex; align-items: center; justify-content: center; font-size: 1.2rem; position: relative; transition: background .15s; }
+.cell.path     { background: #0d1b35; border: 1px solid #1a2f55; }
+.cell.goal     { background: #1a3a2a; border: 1px solid #2a5a3a; }
+.cell.goal::after { content: '★'; color: #ffd700; font-size: 1.4rem; }
+.cell.obstacle { background: #e8e8e8 !important; border: 2px solid #fff !important; box-shadow: inset 0 0 10px rgba(255,255,255,.5), 0 0 8px rgba(255,255,255,.4); }
+.cell.cliff    { background: #050810 !important; border: 1px solid #111 !important; box-shadow: inset 0 0 12px rgba(0,0,0,.9); overflow: hidden; }
+.cell.cliff::after { content:''; position:absolute; inset:0; background: repeating-linear-gradient(45deg,transparent,transparent 4px,rgba(255,255,255,.03) 4px,rgba(255,255,255,.03) 8px); }
+@keyframes obsBreak { 0%{background:#e8e8e8;transform:scale(1);opacity:1;} 40%{background:#ff8888;transform:scale(1.2);opacity:.9;} 70%{background:#ffcc44;transform:scale(.8);opacity:.5;} 100%{background:#0d1b35;transform:scale(1);opacity:1;} }
+.cell.obs-break { animation: obsBreak .5s ease forwards; border:1px solid #1a2f55 !important; box-shadow:none !important; }
+@keyframes hitFlash { 0%,100%{background:#0d1b35;} 30%,70%{background:#e94560 !important;} }
+.cell.hit-flash { animation: hitFlash .45s ease; }
+@keyframes cliffFall { 0%{opacity:1;transform:scale(1) translateY(0);} 60%{opacity:.4;transform:scale(.7) translateY(10px);} 100%{opacity:0;transform:scale(.3) translateY(20px);} }
+.char-fall { animation: cliffFall .5s ease forwards; }
+
+/* Sprites */
+.sprite { position:absolute; display:flex; align-items:center; justify-content:center; pointer-events:none; z-index:10; transition: left .28s ease, top .28s ease; }
+#character { filter: drop-shadow(0 0 6px #4fc3f7); z-index:11; }
+.enemy-sprite { filter: drop-shadow(0 0 6px #e94560); z-index:10; }
+@keyframes deathPop { 0%{transform:scale(1);opacity:1;} 40%{transform:scale(1.6);opacity:.8;} 100%{transform:scale(0);opacity:0;} }
+.death-anim { animation: deathPop .45s ease forwards; }
+
+/* ── Shared code area ── */
+.code-area {
+  flex: 1; display: flex; flex-direction: column;
+  background: #16213e; overflow: hidden;
+}
+/* classic: rounded + border */
+#code-area-c { border-radius: 8px; border: 2px solid #0f3460; }
+/* vertical: no extra border (col has border-right) */
+#code-area-v { border-radius: 0; border: none; }
+
+.code-header {
+  background: #0f3460; padding: 8px 14px;
+  font-size: .8rem; color: #a0c4ff; letter-spacing: .05em;
+  display: flex; align-items: center; justify-content: space-between;
+  flex-shrink: 0;
+}
+.code-slots {
+  flex: 1; padding: 10px;
+  display: flex; flex-wrap: wrap; align-content: flex-start;
+  gap: 6px; overflow-y: auto; min-height: 60px;
+}
+.code-slots.drag-over { background: #1e2f50; }
+.code-controls { padding: 10px; display: flex; gap: 8px; border-top: 1px solid #0f3460; flex-shrink: 0; }
+#run-btn  { flex:1; padding:9px; background:#e94560; color:#fff; border:none; border-radius:6px; font-size:.9rem; font-weight:700; cursor:pointer; transition:background .2s; }
+#run-btn:hover{background:#c73652;} #run-btn:disabled{background:#555;cursor:default;}
+#reset-btn { padding:9px 14px; background:#0f3460; color:#a0c4ff; border:none; border-radius:6px; font-size:.85rem; cursor:pointer; transition:background .2s; }
+#reset-btn:hover{background:#1a4a8a;}
+
+/* Block styles */
+.slot-block { display:flex; align-items:center; gap:6px; padding:7px 12px; border-radius:20px; font-size:.82rem; font-weight:600; cursor:grab; user-select:none; transition:transform .1s,opacity .1s; }
+.slot-block:active{cursor:grabbing;opacity:.7;}
+.slot-block .remove-btn { background:rgba(0,0,0,.25); border:none; color:#fff; border-radius:50%; width:16px; height:16px; font-size:.6rem; cursor:pointer; display:flex; align-items:center; justify-content:center; }
+.slot-block.repeat-block { flex-direction:column; align-items:flex-start; border-radius:10px; padding:8px 10px; gap:4px; min-width:110px; }
+.repeat-header { display:flex; align-items:center; gap:6px; width:100%; flex-wrap:wrap; }
+.repeat-count { background:rgba(0,0,0,.3); border:1px solid rgba(255,255,255,.2); color:#fff; width:30px; text-align:center; border-radius:4px; font-size:.8rem; padding:1px 2px; }
+.repeat-inner { display:flex; flex-wrap:wrap; gap:5px; min-width:70px; min-height:32px; background:rgba(0,0,0,.2); border-radius:6px; padding:5px; width:100%; border:1px dashed rgba(255,255,255,.25); }
+.repeat-inner.drag-over { background:rgba(255,255,255,.12); }
+
+.block-move  {background:#1565c0;color:#bbdefb;}
+.block-turn-r{background:#6a1b9a;color:#e1bee7;}
+.block-turn-l{background:#4a148c;color:#e1bee7;}
+.block-repeat{background:#e65100;color:#ffe0b2;}
+.block-remove{background:#37474f;color:#eceff1;}
+.block-jump  {background:#1b5e20;color:#c8e6c9;}
+
+/* Right panel (palette) */
+#panel { position:absolute; top:0; right:0; height:100%; width:210px; background:#16213e; border-left:2px solid #0f3460; display:flex; flex-direction:column; transform:translateX(0); transition:transform .3s ease; z-index:20; }
+#panel.closed{transform:translateX(100%);}
+#panel-toggle { position:absolute; left:-36px; top:50%; transform:translateY(-50%); background:#0f3460; border:2px solid #0f3460; border-right:none; color:#a0c4ff; width:36px; height:64px; cursor:pointer; display:flex; align-items:center; justify-content:center; border-radius:8px 0 0 8px; font-size:.75rem; writing-mode:vertical-rl; letter-spacing:.1em; transition:background .2s; }
+#panel-toggle:hover{background:#1a4a8a;}
+#panel-title{background:#0f3460;padding:10px 14px;font-size:.8rem;color:#a0c4ff;letter-spacing:.05em;}
+#block-list{padding:12px;display:flex;flex-direction:column;gap:8px;overflow-y:auto;flex:1;}
+.palette-block { display:flex; align-items:center; gap:8px; padding:10px 14px; border-radius:22px; font-size:.82rem; font-weight:600; cursor:grab; user-select:none; transition:transform .1s,filter .1s; }
+.palette-block:hover{filter:brightness(1.2);transform:scale(1.03);}
+.palette-block:active{cursor:grabbing;}
+.block-desc{font-size:.68rem;opacity:.75;margin-top:2px;display:block;}
+
+/* error */
+#error-msg{color:#e94560;font-size:.72rem;min-height:16px;padding:0 2px;}
+
+/* Overlays */
+#overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.72); z-index:100; align-items:center; justify-content:center; flex-direction:column; }
+#overlay.show{display:flex;}
+#unlock-screen { display:none; flex-direction:column; align-items:center; justify-content:center; gap:18px; text-align:center; }
+@keyframes bigPop { from{transform:scale(.15) rotate(-10deg);opacity:0;} to{transform:scale(1) rotate(0deg);opacity:1;} }
+@keyframes shimmer { 0%,100%{box-shadow:0 0 40px rgba(100,200,255,.5),0 0 80px rgba(100,200,255,.2);} 50%{box-shadow:0 0 70px rgba(100,255,200,.7),0 0 120px rgba(100,255,200,.3);} }
+.unlock-badge { border-radius:24px; padding:28px 52px; font-size:3rem; font-weight:800; letter-spacing:.04em; border:3px solid rgba(255,255,255,.18); }
+.unlock-title{font-size:1.3rem;color:#ffd700;font-weight:700;letter-spacing:.05em;}
+.unlock-desc{font-size:.78rem;color:#7ab3ff;margin-top:-10px;}
+#toast { display:none; background:#16213e; border:2px solid #e94560; border-radius:14px; padding:36px 44px; text-align:center; }
+@keyframes pop{from{transform:scale(.7);opacity:0;}to{transform:scale(1);opacity:1;}}
+#toast h2{font-size:2rem;color:#ffd700;margin-bottom:8px;}
+#toast p{color:#a0c4ff;margin-bottom:20px;font-size:.9rem;}
+.ov-btns{display:flex;gap:10px;justify-content:center;margin-top:8px;}
+.ov-btns button{padding:10px 24px;border:none;border-radius:8px;font-size:.95rem;cursor:pointer;font-weight:700;}
+.btn-retry{background:#0f3460;color:#a0c4ff;}
+.btn-next{background:#e94560;color:#fff;}
+</style>
+</head>
+<body>
+<div id="header">
+  <h1>🧩 블록 코딩 게임</h1>
+  <div id="stage-nav">
+    <button class="stage-btn active" onclick="loadStage(0)">Stage 1</button>
+    <button class="stage-btn"        onclick="loadStage(1)">Stage 2</button>
+    <button class="stage-btn"        onclick="loadStage(2)">Stage 3</button>
+    <button class="stage-btn"        onclick="loadStage(3)">Stage 4</button>
+  </div>
+</div>
+
+<div id="main">
+
+  <!-- ── Classic layout (Stage 1~3) ── -->
+  <div id="layout-classic">
+    <div id="hint-bar-c">💡 <span id="hint-text-c"></span></div>
+    <div id="map-area-c">
+      <!-- grid-wrap moved here dynamically -->
+    </div>
+    <div id="code-area-c" class="code-area">
+      <div class="code-header">
+        <span>📋 코드 블록</span>
+        <span id="error-msg-c" class="error-msg"></span>
+      </div>
+      <div id="slots-c" class="code-slots"
+        ondragover="onSlotDragOver(event,'c')"
+        ondrop="onSlotDrop(event,'c')"
+        ondragleave="onSlotDragLeave('c')">
+        <span style="color:#555;font-size:.8rem;padding:4px;">← 블록을 여기에 드래그하세요</span>
+      </div>
+      <div class="code-controls">
+        <button id="run-btn"   onclick="runCode()">▶ 실행</button>
+        <button id="reset-btn" onclick="resetStage()">↺ 초기화</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Vertical layout (Stage 4) ── -->
+  <div id="layout-vertical" class="hidden">
+    <!-- Left: code -->
+    <div id="code-col">
+      <div id="hint-bar-v">💡 <span id="hint-text-v"></span></div>
+      <div id="code-area-v" class="code-area">
+        <div class="code-header">
+          <span>📋 코드 블록</span>
+          <span id="error-msg-v" class="error-msg"></span>
+        </div>
+        <div id="slots-v" class="code-slots"
+          ondragover="onSlotDragOver(event,'v')"
+          ondrop="onSlotDrop(event,'v')"
+          ondragleave="onSlotDragLeave('v')">
+          <span style="color:#555;font-size:.8rem;padding:4px;">← 블록을 여기에 드래그하세요</span>
+        </div>
+        <div class="code-controls">
+          <button id="run-btn-v"   onclick="runCode()">▶ 실행</button>
+          <button id="reset-btn-v" onclick="resetStage()">↺ 초기화</button>
+        </div>
+      </div>
+    </div>
+    <!-- Right: map -->
+    <div id="map-col">
+      <!-- grid-wrap moved here dynamically -->
+    </div>
+  </div>
+
+  <!-- Palette panel -->
+  <div id="panel">
+    <button id="panel-toggle" onclick="togglePanel()">블록 팔레트</button>
+    <div id="panel-title">🧱 블록 팔레트</div>
+    <div id="block-list"></div>
+  </div>
+</div>
+
+<!-- Overlay -->
+<div id="overlay">
+  <div id="unlock-screen">
+    <div class="unlock-title">🎉 스테이지 클리어! 새 블록 획득!</div>
+    <div class="unlock-badge" id="ul-badge"></div>
+    <div class="unlock-desc"  id="ul-desc"></div>
+    <div class="ov-btns">
+      <button class="btn-retry" onclick="closeOverlay(false)">↺ 다시 하기</button>
+      <button class="btn-next"  onclick="closeOverlay(true)">다음 스테이지 ▶</button>
+    </div>
+  </div>
+  <div id="toast">
+    <h2>🎉 스테이지 클리어!</h2>
+    <p id="toast-msg"></p>
+    <div class="ov-btns">
+      <button class="btn-retry" onclick="closeOverlay(false)">↺ 다시 하기</button>
+      <button id="btn-next-toast" class="btn-next" onclick="closeOverlay(true)">다음 스테이지 ▶</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const CS = 48;
+
+function patternBounceVertical(en, cols, rows) {
+  en.y += en.dy;
+  if (en.y <= 0)        { en.y = 0;       en.dy = 1; }
+  if (en.y >= rows - 1) { en.y = rows - 1; en.dy = -1; }
+}
+
+const STAGES = [
+  {
+    cols:7, rows:5, start:{x:1,y:2,dir:1}, goal:{x:4,y:4},
+    obstacles:[], cliffs:[], enemies:[],
+    hint:'나아가기 3번 → 오른쪽 90° → 나아가기 3번으로 목표에 도달하세요!',
+    availableBlocks:['move','turn_r','turn_l','repeat'],
+    layout:'classic',
+    clearType:'unlock', unlockBlock:'remove', unlockDesc:'장애물을 바라보는 방향으로 제거할 수 있어요',
+  },
+  {
+    cols:7, rows:1, start:{x:0,y:0,dir:1}, goal:{x:6,y:0},
+    obstacles:[{x:3,y:0}], cliffs:[], enemies:[],
+    hint:'장애물 앞까지 이동 → [제거] → 나아가기로 도착!',
+    availableBlocks:['move','turn_r','turn_l','repeat','remove'],
+    layout:'classic',
+    clearType:'unlock', unlockBlock:'jump', unlockDesc:'낭떠러지 1칸을 바라보는 방향으로 뛰어넘어요',
+  },
+  {
+    cols:10, rows:3, start:{x:0,y:1,dir:1}, goal:{x:9,y:1},
+    obstacles:[], cliffs:[{x:5,y:0},{x:5,y:1},{x:5,y:2}], enemies:[],
+    hint:'낭떠러지(세로 3칸)는 피할 수 없어요! [점프]로 정확히 1칸 건너뛰세요.',
+    availableBlocks:['move','turn_r','turn_l','repeat','remove','jump'],
+    layout:'classic',
+    clearType:'normal',
+  },
+  {
+    // 3×12 세로 맵, 주인공 맨위 중간(x=1,y=0) 아래 향함
+    cols:3, rows:12, start:{x:1,y:0,dir:2}, goal:{x:1,y:11},
+    obstacles:[{x:1,y:4}],
+    cliffs:[{x:0,y:7},{x:1,y:7},{x:2,y:7}],
+    enemies:[
+      { x:2, y:11, dy:-1, dx:0, iconUp:'🔺', iconDown:'🔻', icon:'🔺', pattern:patternBounceVertical }
+    ],
+    hint:'세로 맵! 붉은 적이 오른쪽 열에서 위아래 왕복합니다. 블록 실행마다 적도 움직여요!',
+    availableBlocks:['move','turn_r','turn_l','repeat','remove','jump'],
+    layout:'vertical',
+    clearType:'normal',
+  },
+];
+
+const BLOCK_META = {
+  move:  {label:'⬇ 나아가기',   cls:'block-move',  desc:'한 칸 전진'},
+  turn_r:{label:'🔄 오른쪽 90°',cls:'block-turn-r',desc:'오른쪽으로 회전'},
+  turn_l:{label:'🔄 왼쪽 90°', cls:'block-turn-l',desc:'왼쪽으로 회전'},
+  repeat:{label:'🔁 반복',      cls:'block-repeat',desc:'블록 반복 실행 (중첩 가능)'},
+  remove:{label:'🗑 제거',      cls:'block-remove',desc:'바라보는 장애물 제거'},
+  jump:  {label:'🦘 점프',      cls:'block-jump',  desc:'낭떠러지 1칸을 뛰어넘음'},
+};
+const UNLOCK_BADGE = {
+  remove:{icon:'🗑 제거',cls:'block-remove'},
+  jump:  {icon:'🦘 점프', cls:'block-jump'},
+};
+
+let stageIdx=0, stage=null;
+let charPos={}, obstacles=[], enemies=[];
+let codeBlocks=[], dragSrc=null;
+let isRunning=false, idCtr=0;
+const uid=()=>++idCtr;
+
+const DIRS    =[{dx:0,dy:-1},{dx:1,dy:0},{dx:0,dy:1},{dx:-1,dy:0}];
+const DIR_CHAR=['⬆','➡','⬇','⬅'];
+
+// ── Layout switch ─────────────────────────────────────────────────────
+function switchLayout(type) {
+  const classic  = document.getElementById('layout-classic');
+  const vertical = document.getElementById('layout-vertical');
+  if (type === 'vertical') {
+    classic.classList.add('hidden');
+    vertical.classList.remove('hidden');
+  } else {
+    classic.classList.remove('hidden');
+    vertical.classList.add('hidden');
+  }
+}
+
+function getActiveSlots() {
+  return stage.layout === 'vertical'
+    ? document.getElementById('slots-v')
+    : document.getElementById('slots-c');
+}
+function setHint(txt) {
+  document.getElementById('hint-text-c').textContent = txt;
+  document.getElementById('hint-text-v').textContent = txt;
+}
+function setError(msg) {
+  document.getElementById('error-msg-c').textContent = msg;
+  document.getElementById('error-msg-v').textContent = msg;
+}
+
+// ── Load stage ────────────────────────────────────────────────────────
+function loadStage(idx) {
+  stageIdx=idx; stage=STAGES[idx];
+  obstacles=stage.obstacles.map(o=>({...o}));
+  enemies=stage.enemies.map(e=>({...e}));
+  charPos={...stage.start};
+  codeBlocks=[]; isRunning=false;
+  document.getElementById('run-btn').disabled=false;
+  document.querySelectorAll('.stage-btn').forEach((b,i)=>b.classList.toggle('active',i===idx));
+  switchLayout(stage.layout);
+  setHint(stage.hint);
+  setError('');
+  buildGrid(); renderPalette(); renderCode();
+}
+
+// ── Grid ──────────────────────────────────────────────────────────────
+function getGridWrap() {
+  let w = document.getElementById('grid-wrap');
+  if (!w) { w=document.createElement('div'); w.id='grid-wrap'; w.style.position='relative'; w.style.display='inline-block'; }
+  return w;
+}
+
+function buildGrid() {
+  const wrap = getGridWrap();
+  const grid = document.getElementById('grid') || (() => { const g=document.createElement('div');g.id='grid';wrap.appendChild(g);return g; })();
+  wrap.appendChild(grid); // ensure grid is in wrap
+
+  // Determine cell size: for vertical layout use smaller cells to fit height
+  const cs = stage.layout === 'vertical' ? 44 : CS;
+  grid.style.gridTemplateColumns = `repeat(${stage.cols},${cs}px)`;
+  grid.innerHTML = '';
+  // remove old sprites
+  wrap.querySelectorAll('.sprite').forEach(s=>s.remove());
+
+  for (let r=0; r<stage.rows; r++) {
+    for (let c=0; c<stage.cols; c++) {
+      const cell=document.createElement('div');
+      cell.id=`cell-${c}-${r}`; cell.className='cell path';
+      cell.style.width=cell.style.height=cs+'px';
+      if (c===stage.goal.x && r===stage.goal.y) cell.className='cell goal';
+      grid.appendChild(cell);
+    }
+  }
+  obstacles.forEach(o=>setCellCls(o.x,o.y,'obstacle'));
+  stage.cliffs.forEach(c=>setCellCls(c.x,c.y,'cliff'));
+
+  // character sprite
+  let ch=document.getElementById('character');
+  if (!ch) { ch=document.createElement('div'); ch.id='character'; ch.className='sprite'; }
+  ch.style.width=ch.style.height=(cs-10)+'px'; ch.style.fontSize=(cs*.55)+'px';
+  wrap.appendChild(ch);
+  placeSprite(ch, charPos.x, charPos.y, true, cs);
+  ch.textContent=DIR_CHAR[charPos.dir];
+
+  // enemy sprites
+  enemies.forEach((en,i)=>{
+    let el=document.getElementById(`enemy-${i}`);
+    if (!el){el=document.createElement('div');el.id=`enemy-${i}`;el.className='sprite enemy-sprite';}
+    el.style.width=el.style.height=(cs-10)+'px'; el.style.fontSize=(cs*.55)+'px';
+    updateEnemyIcon(en,el);
+    wrap.appendChild(el);
+    placeSprite(el, en.x, en.y, true, cs);
+  });
+
+  // mount wrap to correct container
+  const container = stage.layout==='vertical'
+    ? document.getElementById('map-col')
+    : document.getElementById('map-area-c');
+  container.innerHTML='';
+  container.appendChild(wrap);
+}
+
+function getCellSize() { return stage.layout==='vertical' ? 44 : CS; }
+
+function setCellCls(x,y,cls){
+  const c=document.getElementById(`cell-${x}-${y}`); if(c) c.className=`cell ${cls}`;
+}
+function restoreCell(x,y){
+  const c=document.getElementById(`cell-${x}-${y}`); if(!c)return;
+  if(x===stage.goal.x&&y===stage.goal.y) c.className='cell goal';
+  else if(stage.cliffs.some(cl=>cl.x===x&&cl.y===y)) c.className='cell cliff';
+  else c.className='cell path';
+}
+const isObs  =(x,y)=>obstacles.some(o=>o.x===x&&o.y===y);
+const isCliff=(x,y)=>stage.cliffs.some(c=>c.x===x&&c.y===y);
+
+function placeSprite(el,x,y,instant=false,cs){
+  cs = cs || getCellSize();
+  el.style.transition=instant?'none':'left .28s ease, top .28s ease';
+  el.style.left=(x*cs+5)+'px'; el.style.top=(y*cs+5)+'px';
+}
+function updateEnemyIcon(en,el){
+  if(!el)return;
+  el.textContent = en.dy<0 ? (en.iconUp||en.icon) : en.dy>0 ? (en.iconDown||en.icon) : en.dx<0 ? (en.iconLeft||en.icon) : (en.iconRight||en.icon);
+}
+
+// ── Palette ───────────────────────────────────────────────────────────
+function renderPalette(){
+  const list=document.getElementById('block-list'); list.innerHTML='';
+  stage.availableBlocks.forEach(type=>{
+    const m=BLOCK_META[type];
+    const el=document.createElement('div');
+    el.className=`palette-block ${m.cls}`; el.draggable=true;
+    el.innerHTML=`<div><span>${m.label}</span><span class="block-desc">${m.desc}</span></div>`;
+    el.ondragstart=e=>onPaletteDragStart(e,type);
+    list.appendChild(el);
+  });
+}
+
+let panelOpen=true;
+function togglePanel(){panelOpen=!panelOpen;document.getElementById('panel').classList.toggle('closed',!panelOpen);}
+
+// ── Drag ──────────────────────────────────────────────────────────────
+function onPaletteDragStart(e,type){dragSrc={from:'palette',type};e.dataTransfer.effectAllowed='copy';}
+function onSlotDragOver(e,id){e.preventDefault();getActiveSlots().classList.add('drag-over');}
+function onSlotDragLeave(id){getActiveSlots().classList.remove('drag-over');}
+function onSlotDrop(e,id){
+  e.preventDefault();e.stopPropagation();
+  getActiveSlots().classList.remove('drag-over');
+  if(!dragSrc)return;
+  if(dragSrc.from==='palette') addBlock(codeBlocks,dragSrc.type);
+  else{const r=removeById(codeBlocks,dragSrc.id);if(r)codeBlocks.push(r);}
+  dragSrc=null;renderCode();
+}
+function onRepeatOver(e){e.preventDefault();e.stopPropagation();e.currentTarget.classList.add('drag-over');}
+function onRepeatLeave(e){e.currentTarget.classList.remove('drag-over');}
+function onRepeatDrop(e,pid){
+  e.preventDefault();e.stopPropagation();e.currentTarget.classList.remove('drag-over');
+  if(!dragSrc)return;
+  const p=findBlock(codeBlocks,pid);if(!p)return;
+  if(dragSrc.from==='palette') addBlock(p.children,dragSrc.type);
+  else{const r=removeById(codeBlocks,dragSrc.id);if(r)p.children.push(r);}
+  dragSrc=null;renderCode();
+}
+
+function addBlock(arr,type){const b={type,id:uid()};if(type==='repeat'){b.count=2;b.children=[];}arr.push(b);}
+function removeById(arr,id){
+  for(let i=0;i<arr.length;i++){
+    if(arr[i].id===id)return arr.splice(i,1)[0];
+    if(arr[i].children){const f=removeById(arr[i].children,id);if(f)return f;}
+  }return null;
+}
+function findBlock(arr,id){
+  for(const b of arr){if(b.id===id)return b;if(b.children){const f=findBlock(b.children,id);if(f)return f;}}return null;
+}
+
+// ── Render code ───────────────────────────────────────────────────────
+function renderCode(){
+  const slots=getActiveSlots(); slots.innerHTML='';
+  if(!codeBlocks.length){slots.innerHTML='<span style="color:#555;font-size:.8rem;padding:4px;">← 블록을 여기에 드래그하세요</span>';return;}
+  codeBlocks.forEach(b=>slots.appendChild(mkEl(b)));
+}
+function mkEl(block){
+  const m=BLOCK_META[block.type];
+  const el=document.createElement('div');
+  el.className=`slot-block ${m.cls}`;
+  if(block.type==='repeat')el.classList.add('repeat-block');
+  el.draggable=true;
+  el.ondragstart=e=>{e.stopPropagation();dragSrc={from:'slot',type:block.type,id:block.id};e.dataTransfer.effectAllowed='move';};
+  if(block.type==='repeat'){
+    const hdr=document.createElement('div');hdr.className='repeat-header';
+    const lbl=document.createElement('span');lbl.textContent=m.label;
+    const inp=document.createElement('input');inp.type='number';inp.min=1;inp.max=20;inp.value=block.count;inp.className='repeat-count';
+    inp.onclick=e=>e.stopPropagation();inp.ondragstart=e=>e.stopPropagation();
+    inp.oninput=()=>{block.count=Math.max(1,parseInt(inp.value)||1);};
+    const s=document.createElement('span');s.textContent='번';
+    hdr.append(lbl,inp,s,mkRmBtn(block));el.appendChild(hdr);
+    const inner=document.createElement('div');inner.className='repeat-inner';
+    inner.ondragover=e=>onRepeatOver(e);inner.ondragleave=e=>onRepeatLeave(e);inner.ondrop=e=>onRepeatDrop(e,block.id);
+    if(!block.children.length) inner.innerHTML='<span style="color:#aaa;font-size:.7rem;padding:3px 5px;">블록 추가</span>';
+    else block.children.forEach(c=>inner.appendChild(mkEl(c)));
+    el.appendChild(inner);
+  } else {
+    el.append(Object.assign(document.createElement('span'),{textContent:m.label}),mkRmBtn(block));
+  }
+  return el;
+}
+function mkRmBtn(block){
+  const btn=document.createElement('button');btn.className='remove-btn';btn.textContent='✕';
+  btn.onclick=e=>{e.stopPropagation();removeById(codeBlocks,block.id);renderCode();};return btn;
+}
+
+function flatten(blocks){
+  const cmds=[];
+  for(const b of blocks){
+    if(b.type==='repeat'){const inn=flatten(b.children);for(let i=0;i<b.count;i++)cmds.push(...inn);}
+    else cmds.push(b.type);
+  }return cmds;
+}
+
+// ── Enemies ───────────────────────────────────────────────────────────
+function stepEnemies(){
+  const cs=getCellSize();
+  enemies.forEach((en,i)=>{
+    en.pattern(en,stage.cols,stage.rows);
+    const el=document.getElementById(`enemy-${i}`);
+    if(el){updateEnemyIcon(en,el);placeSprite(el,en.x,en.y,false,cs);}
+  });
+}
+function heroHitsEnemy(){return enemies.some(e=>e.x===charPos.x&&e.y===charPos.y);}
+
+// ── Run ───────────────────────────────────────────────────────────────
+async function runCode(){
+  if(isRunning)return;
+  setError('');
+  const cmds=flatten(codeBlocks);
+  if(!cmds.length){setError('블록을 추가해 주세요!');return;}
+  isRunning=true;
+  document.getElementById('run-btn').disabled=true;
+  charPos={...stage.start};
+  obstacles=stage.obstacles.map(o=>({...o}));
+  enemies=stage.enemies.map(e=>({...e}));
+  buildGrid(); await sleep(150);
+  const cs=getCellSize();
+
+  for(const cmd of cmds){
+    await sleep(370);
+    if(cmd==='move'){
+      const d=DIRS[charPos.dir];
+      const nx=charPos.x+d.dx, ny=charPos.y+d.dy;
+      if(nx<0||nx>=stage.cols||ny<0||ny>=stage.rows){setError('⚠ 맵 밖으로 나갈 수 없어요!');done(false);return;}
+      if(isObs(nx,ny)){flashCell(charPos.x,charPos.y);await sleep(480);setError('⚠ 장애물에 부딪혔습니다!');done(false,true);return;}
+      if(isCliff(nx,ny)){
+        const ch=document.getElementById('character');
+        placeSprite(ch,nx,ny,false,cs);await sleep(340);
+        if(ch)ch.classList.add('char-fall');await sleep(520);if(ch)ch.classList.remove('char-fall');
+        setError('⚠ 낭떠러지에 빠졌습니다!');done(false,true);return;
+      }
+      charPos.x=nx;charPos.y=ny;
+    } else if(cmd==='turn_r'){
+      charPos.dir=(charPos.dir+1)%4;
+    } else if(cmd==='turn_l'){
+      charPos.dir=(charPos.dir+3)%4;
+    } else if(cmd==='remove'){
+      const d=DIRS[charPos.dir];
+      const tx=charPos.x+d.dx, ty=charPos.y+d.dy;
+      const i=obstacles.findIndex(o=>o.x===tx&&o.y===ty);
+      if(i!==-1){
+        const cell=document.getElementById(`cell-${tx}-${ty}`);
+        if(cell){cell.classList.add('obs-break');await sleep(520);cell.classList.remove('obs-break');}
+        obstacles.splice(i,1);restoreCell(tx,ty);
+      }
+    } else if(cmd==='jump'){
+      const d=DIRS[charPos.dir];
+      const sx=charPos.x+d.dx, sy=charPos.y+d.dy;
+      if(!isCliff(sx,sy)){
+        if(sx<0||sx>=stage.cols||sy<0||sy>=stage.rows){setError('⚠ 맵 밖!');done(false);return;}
+        if(isObs(sx,sy)){flashCell(charPos.x,charPos.y);await sleep(480);setError('⚠ 장애물에 부딪혔습니다!');done(false,true);return;}
+        charPos.x=sx;charPos.y=sy;
+      } else {
+        const lx=sx+d.dx, ly=sy+d.dy;
+        if(lx<0||lx>=stage.cols||ly<0||ly>=stage.rows){setError('⚠ 점프 착지 지점이 맵 밖이에요!');done(false);return;}
+        if(isCliff(lx,ly)){setError('⚠ 낭떠러지가 너무 넓어 점프로 건널 수 없어요!');done(false);return;}
+        if(isObs(lx,ly)){setError('⚠ 착지 지점에 장애물이 있어요!');done(false);return;}
+        charPos.x=lx;charPos.y=ly;
+      }
+    }
+
+    const ch=document.getElementById('character');
+    if(ch){ch.textContent=DIR_CHAR[charPos.dir];placeSprite(ch,charPos.x,charPos.y,false,cs);}
+
+    if(heroHitsEnemy()){await sleep(300);await deathAnim();setError('⚠ 적에게 잡혔습니다!');done(false,true);return;}
+
+    stepEnemies();
+    await sleep(80);
+
+    if(heroHitsEnemy()){await sleep(300);await deathAnim();setError('⚠ 적에게 잡혔습니다!');done(false,true);return;}
+
+    if(charPos.x===stage.goal.x&&charPos.y===stage.goal.y){await sleep(300);showClear();done(true);return;}
+  }
+  if(charPos.x!==stage.goal.x||charPos.y!==stage.goal.y) setError('아직 목표 지점에 도착하지 못했어요.');
+  done(false);
+}
+
+async function deathAnim(){
+  const ch=document.getElementById('character');if(!ch)return;
+  ch.classList.add('death-anim');await sleep(460);ch.classList.remove('death-anim');
+}
+function flashCell(x,y){
+  const c=document.getElementById(`cell-${x}-${y}`);
+  if(c){c.classList.add('hit-flash');setTimeout(()=>c.classList.remove('hit-flash'),460);}
+}
+function done(ok,reset=false){
+  isRunning=false;document.getElementById('run-btn').disabled=false;
+  if(reset&&!ok)setTimeout(()=>resetStage(),700);
+}
+function resetStage(){
+  if(isRunning)return;
+  charPos={...stage.start};
+  obstacles=stage.obstacles.map(o=>({...o}));
+  enemies=stage.enemies.map(e=>({...e}));
+  buildGrid();setError('');
+}
+function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
+
+function showClear(){
+  const ov=document.getElementById('overlay');
+  const ul=document.getElementById('unlock-screen');
+  const toast=document.getElementById('toast');
+  ov.classList.add('show');
+  if(stage.clearType==='unlock'){
+    ul.style.display='flex';toast.style.display='none';
+    const bd=UNLOCK_BADGE[stage.unlockBlock];
+    const badge=document.getElementById('ul-badge');
+    badge.className=`unlock-badge ${bd.cls}`;badge.textContent=bd.icon;
+    badge.style.animation='none';void badge.offsetWidth;
+    badge.style.animation='bigPop .55s cubic-bezier(.34,1.56,.64,1) forwards,shimmer 2s ease-in-out .55s infinite';
+    document.getElementById('ul-desc').textContent=stage.unlockDesc;
+    ul.querySelector('.btn-next').style.display=stageIdx>=STAGES.length-1?'none':'';
+  } else {
+    ul.style.display='none';toast.style.display='block';
+    const isLast=stageIdx>=STAGES.length-1;
+    document.getElementById('toast-msg').textContent=isLast?'모든 스테이지 클리어! 정말 대단해요! 🏆':'훌륭해요! 다음 스테이지로 가볼까요?';
+    document.getElementById('btn-next-toast').style.display=isLast?'none':'';
+    toast.style.animation='none';void toast.offsetWidth;toast.style.animation='pop .3s ease';
+  }
+}
+function closeOverlay(next){
+  document.getElementById('overlay').classList.remove('show');
+  if(next&&stageIdx<STAGES.length-1)loadStage(stageIdx+1);
+  else{resetStage();renderCode();}
+}
+
+document.addEventListener('keydown',e=>{if(e.key==='Escape')resetStage();if(e.key==='Enter')runCode();});
+loadStage(0);
+</script>
+</body>
+</html>
